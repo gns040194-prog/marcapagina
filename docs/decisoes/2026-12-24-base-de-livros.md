@@ -9,6 +9,10 @@
 
 Ter uma base de livros nossa como primeiro ativo da Sublu. Um agente preenche a base dia a dia, como um funcionário, e a comunidade enriquece a base ao cuidar dos próprios livros. Com o tempo (meses ou anos), a base passa a ter só os dados de que o app precisa, sem depender de terceiros para o básico.
 
+O objetivo de escala da base está registrado em documento interno do Guilherme e é o objetivo principal do projeto de dados. Cada fase, cada decisão de modelo de dados e cada tela é desenhada para chegar a ele: crescer com o uso, um agente enriquecendo a base dia a dia, a comunidade corrigindo e a origem guardada por campo.
+
+**Regra para conflitos:** se uma decisão técnica conflitar com esse objetivo, o conflito vai para o Guilherme. O objetivo não é reduzido para caber na decisão.
+
 ## As 6 decisões
 
 1. **Direção aprovada.** Uma base enxuta de edições brasileiras, que cresce com o uso e guarda só fatos da edição.
@@ -16,7 +20,7 @@ Ter uma base de livros nossa como primeiro ativo da Sublu. Um agente preenche a 
 3. **A base mora no projeto Supabase do Marcapágina**, com teto de 150 MB, para nunca disputar espaço com as estantes e o login.
 4. **Depois da Etapa 2**, contamos as edições brasileiras (ISBN 978-85 e 978-65) no arquivo mensal da Open Library antes de semear qualquer coisa.
 5. **Ao conferir a ficha, o app avisa que ela entra sem nome na base de todos.** É obrigatório, para manter a promessa de que os dados de quem lê não são compartilhados.
-6. **A meta de escala de longo prazo fica como norte interno** até o app ter leitores. Nenhuma promessa pública sobre o tamanho da base.
+6. **A meta de escala de longo prazo é o objetivo principal do projeto de dados desde já**, registrada em documento interno do Guilherme. O que espera ter leitores é só a comunicação: nenhuma promessa pública sobre o tamanho da base antes disso.
 
 ## Regras que valem desde já
 
