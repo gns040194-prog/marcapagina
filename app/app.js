@@ -1,9 +1,12 @@
-// Marcapágina, Etapa 1: estante no aparelho, busca e marcação com página.
-// Sem conta e sem banco: a estante fica no localStorage deste navegador.
+// Marcapágina: estante no aparelho, busca e marcação com página.
+// Sem conta, a estante fica no localStorage deste navegador. Com conta Google, ela também vai para o banco.
 import { GOOGLE_BOOKS_KEY, VERSAO } from "./config.js";
+import { iniciarConta, usuarioAtual, nomeDe, entrarComGoogle, sairDaConta, apagarConta, livrosDaConta, enviarLivros, tirarDaConta, juntar } from "./conta.js";
 
 const CHAVE_ESTANTE = "marcapagina.estante.v1";
-const CHAVE_NOTA = "marcapagina.nota-fechada";
+const CHAVE_NOTA = "marcapagina.nota-conta-fechada";
+const CHAVE_SINC = "marcapagina.sincronizados";
+const CHAVE_REMOVIDOS = "marcapagina.removidos";
 const PRATELEIRAS = [["quero", "Quero ler"], ["lendo", "Lendo"], ["li", "Li"]];
 const $app = document.getElementById("app");
 const $folha = document.getElementById("folha");
@@ -14,18 +17,38 @@ let memoria = [];
 function ler() {
   try { const t = localStorage.getItem(CHAVE_ESTANTE); return t ? JSON.parse(t) : []; } catch { return memoria; }
 }
-function gravar(lista) {
+function gravarLocal(lista) {
   memoria = lista;
   try { localStorage.setItem(CHAVE_ESTANTE, JSON.stringify(lista)); } catch { /* sem espaço ou bloqueado: fica só na memória */ }
 }
+function gravar(lista) {
+  gravarLocal(lista);
+  if (usuarioAtual()) agendarSincronia();
+}
+function lerIds(chave) { try { return JSON.parse(localStorage.getItem(chave) || "[]"); } catch { return []; } }
+function gravarIds(chave, ids) {
+  try { localStorage.setItem(chave, JSON.stringify([...new Set(ids)])); return true; } catch { return false; }
+}
+// Remoções pendentes também ficam na memória, para não se perderem se o aparelho estiver sem espaço.
+const removidosNaMemoria = new Set();
+function pendentesDeRemocao() { return [...new Set([...lerIds(CHAVE_REMOVIDOS), ...removidosNaMemoria])]; }
 function livro(id) { return ler().find((l) => l.id === id); }
 function salvarLivro(l) {
+  removidosNaMemoria.delete(l.id);
+  const pend = lerIds(CHAVE_REMOVIDOS);
+  if (pend.includes(l.id)) gravarIds(CHAVE_REMOVIDOS, pend.filter((id) => id !== l.id));
   const lista = ler().filter((x) => x.id !== l.id);
   l.atualizado = new Date().toISOString();
   lista.unshift(l);
   gravar(lista);
 }
-function tirarLivro(id) { gravar(ler().filter((l) => l.id !== id)); }
+function tirarLivro(id) {
+  if (usuarioAtual()) {
+    removidosNaMemoria.add(id);
+    gravarIds(CHAVE_REMOVIDOS, [...lerIds(CHAVE_REMOVIDOS), id]);
+  }
+  gravar(ler().filter((l) => l.id !== id));
+}
 function naEstante(isbn) { return isbn ? ler().find((l) => l.isbn === isbn) : null; }
 function notaFechada() { try { return localStorage.getItem(CHAVE_NOTA) === "1"; } catch { return false; } }
 
@@ -41,6 +64,9 @@ function novoId() { return "m" + Date.now().toString(36) + Math.random().toStrin
 
 const svgBusca = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
 const svgVoltar = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+const svgPessoa = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
+const svgGoogle = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.8-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.4 2.3-6.4 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>';
+const inicial = (u) => (nomeDe(u).charAt(0) || "?").toUpperCase();
 const svgMais = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 function capa(l, classe = "") {
@@ -84,8 +110,12 @@ let abaInicio = "quero";
 
 function telaInicio() {
   const lista = ler();
-  const nota = notaFechada() ? "" : `<div class="nota"><span>Sua estante fica salva neste celular, sem conta. Mais para frente vai dar para levar para outro aparelho.</span><button data-acao="fechar-nota" aria-label="Fechar aviso">×</button></div>`;
-  const topo = `<header class="topo"><div class="marca"><img src="icons/icon-v1.svg" alt=""><h1>Marcapágina</h1></div><a href="#/buscar" class="icone" aria-label="Buscar livro">${svgBusca}</a></header>`;
+  const u = usuarioAtual();
+  const nota = u || notaFechada() ? "" : `<div class="nota"><div class="nota-texto"><span>Sua estante fica salva neste celular. Entre com o Google para abrir seus livros em qualquer aparelho.</span><button class="btn linha peq" style="align-self:flex-start" data-acao="abrir-entrar">Guardar na minha conta</button></div><button data-acao="fechar-nota" aria-label="Fechar aviso">×</button></div>`;
+  const botaoConta = u
+    ? `<a href="#/conta" class="avatar" aria-label="Sua conta">${esc(inicial(u))}</a>`
+    : `<button class="icone" data-acao="abrir-entrar" aria-label="Entrar na sua conta">${svgPessoa}</button>`;
+  const topo = `<header class="topo"><div class="marca"><img src="icons/icon-v1.svg" alt=""><h1>Marcapágina</h1></div><div class="topo-acoes">${botaoConta}<a href="#/buscar" class="icone" aria-label="Buscar livro">${svgBusca}</a></div></header>`;
   const fab = `<a href="#/buscar" class="fab" aria-label="Adicionar livro">${svgMais}</a>`;
   const sublu = `<p class="sublu">Marcapágina, por Sublu. Grátis, sem anúncios, e seus dados ficam com você.</p><p class="versao">versão ${esc(versaoCurta())}</p>`;
 
@@ -337,6 +367,108 @@ function telaAdicionar() {
 </form>`;
 }
 
+// ---------- conta ----------
+let confirmandoApagar = false;
+
+function abrirEntrar() {
+  $folha.innerHTML = `<div class="fundo" data-acao="fechar-folha"><div class="folha" role="dialog" aria-modal="true" aria-label="Entrar na sua conta">
+<div class="alca"></div>
+<h2>Guarde sua estante na sua conta</h2>
+<p class="s" style="font-size:14.5px;line-height:1.5;margin:0">Entre com o Google para abrir seus livros em qualquer aparelho. Os livros que já estão neste celular vão junto.</p>
+<button class="btn google" data-acao="entrar-google">${svgGoogle}Entrar com Google</button>
+<button class="btn" style="background:transparent;color:var(--lilas)" data-acao="fechar-folha">Agora não</button>
+<p class="miudo" style="text-align:center">A conta guarda seu nome, seu e-mail e seus livros. Nada é vendido nem compartilhado, e você pode apagar tudo quando quiser.</p>
+</div></div>`;
+}
+
+function telaConta() {
+  const u = usuarioAtual();
+  if (!u) {
+    return `<div class="titulo">${voltar("#/")}<h1>Sua conta</h1></div>
+<section class="caixa-cheia"><h2>Você ainda não entrou</h2><p class="s" style="margin:0">Entre com o Google para abrir seus livros em qualquer aparelho.</p>
+<button class="btn google" data-acao="entrar-google">${svgGoogle}Entrar com Google</button></section>`;
+  }
+  const n = ler().length;
+  const apagar = confirmandoApagar
+    ? `<div class="perigo"><b>Apagar sua conta?</b><p>Sua conta e ${n === 1 ? "o livro" : `os ${n} livros`} da estante saem do Marcapágina para sempre. Não dá para desfazer.</p>
+<div class="dois"><button class="btn cinza" data-acao="cancelar-apagar">Cancelar</button><button class="btn vermelho" data-acao="apagar-conta">Apagar tudo</button></div></div>`
+    : `<button class="btn perigo-linha" data-acao="pedir-apagar">Apagar conta e livros</button>`;
+  return `<div class="titulo">${voltar("#/")}<h1>Sua conta</h1></div>
+<section class="caixa-cheia linha-conta"><div class="avatar grande">${esc(inicial(u))}</div><div style="min-width:0"><div class="t">${esc(nomeDe(u))}</div><div class="s" style="overflow-wrap:anywhere">entrou com Google · ${esc(u.email || "")}</div></div></section>
+<section class="caixa-cheia"><div class="t">Estante salva na conta</div><p class="s" style="margin:0">${n === 1 ? "1 livro" : `${n} livros`} · Abra o Marcapágina em outro aparelho, entre com o mesmo Google e seus livros aparecem lá.</p></section>
+<button class="btn cinza" data-acao="sair-conta">Sair da conta</button>
+<p class="miudo" style="margin-top:-8px">Ao sair, os livros continuam na sua conta e somem deste aparelho até você entrar de novo.</p>
+<div class="separador"></div>
+${apagar}`;
+}
+
+// ---------- sincronia com a conta ----------
+// Uma sincronia por vez, em fila. O que a pessoa muda enquanto ela roda é guardado e vai na próxima.
+let timerSinc = null;
+let fila = Promise.resolve();
+let sincronizando = 0;
+function agendarSincronia() {
+  clearTimeout(timerSinc);
+  timerSinc = setTimeout(() => sincronizar().catch(() => {}), 800);
+}
+function sincronizar() {
+  if (!usuarioAtual()) return Promise.resolve({ novosDoAparelho: 0 });
+  sincronizando++;
+  const vez = fila.catch(() => {}).then(sincronizarUmaVez);
+  fila = vez;
+  return vez.finally(() => { sincronizando--; });
+}
+async function sincronizarUmaVez() {
+  if (!usuarioAtual()) return { novosDoAparelho: 0 };
+  const base = ler();
+  const removidos = pendentesDeRemocao();
+  const daConta = await livrosDaConta();
+  const r = juntar(base, daConta, lerIds(CHAVE_SINC), removidos);
+  await enviarLivros(r.enviar);
+  await tirarDaConta(r.tirar);
+  // Tira da lista de pendentes só o que foi tratado agora; o que foi tirado durante a sincronia fica para a próxima.
+  removidos.forEach((id) => removidosNaMemoria.delete(id));
+  gravarIds(CHAVE_REMOVIDOS, lerIds(CHAVE_REMOVIDOS).filter((id) => !removidos.includes(id)));
+  // Mudanças feitas durante a sincronia valem mais que o resultado dela.
+  const agora = ler();
+  const antes = new Map(base.map((l) => [l.id, JSON.stringify(l)]));
+  const mudouAqui = agora.filter((l) => antes.get(l.id) !== JSON.stringify(l));
+  const tiradoAqui = new Set(base.filter((l) => !agora.some((x) => x.id === l.id)).map((l) => l.id));
+  const final = new Map(r.lista.filter((l) => !tiradoAqui.has(l.id)).map((l) => [l.id, l]));
+  for (const l of mudouAqui) final.set(l.id, l);
+  const lista = [...final.values()].sort((a, b) => (b.atualizado || "").localeCompare(a.atualizado || ""));
+  gravarIds(CHAVE_SINC, r.lista.map((l) => l.id).filter((id) => !tiradoAqui.has(id)));
+  gravarLocal(lista);
+  if (mudouAqui.length || tiradoAqui.size) agendarSincronia();
+  if (JSON.stringify(lista) !== JSON.stringify(agora) && !$folha.innerHTML) desenhar();
+  return r;
+}
+function limparAparelho() {
+  gravarLocal([]);
+  gravarIds(CHAVE_SINC, []);
+  gravarIds(CHAVE_REMOVIDOS, []);
+  removidosNaMemoria.clear();
+}
+
+async function comecarConta() {
+  const { usuario, erro } = await iniciarConta();
+  if (erro) { try { sessionStorage.removeItem("marcapagina.entrando"); } catch {} avisar("<span>Não deu para entrar com o Google agora. Tente de novo daqui a pouco.</span>"); return; }
+  if (!usuario) { desenhar(); return; }
+  let voltou = false;
+  try { voltou = sessionStorage.getItem("marcapagina.entrando") === "1"; sessionStorage.removeItem("marcapagina.entrando"); } catch {}
+  desenhar();
+  try {
+    const r = await sincronizar();
+    if (voltou) {
+      const n = r.novosDoAparelho;
+      avisar(`<span>Pronto, você entrou.${n === 1 ? " O livro deste celular foi para a sua conta." : n > 1 ? ` Os ${n} livros deste celular foram para a sua conta.` : ""}</span>`);
+    }
+  } catch {
+    if (voltou) avisar("<span>Você entrou, mas a estante ainda não foi para a conta. Ela vai quando a internet voltar.</span>");
+  }
+  desenhar();
+}
+
 // ---------- rotas e eventos ----------
 function rota() {
   const h = location.hash.replace(/^#\/?/, "");
@@ -346,7 +478,7 @@ function rota() {
 
 function desenhar() {
   const r = rota();
-  const telas = { inicio: telaInicio, buscar: telaBuscar, livro: () => telaLivro(r.id), adicionar: telaAdicionar };
+  const telas = { inicio: telaInicio, buscar: telaBuscar, livro: () => telaLivro(r.id), adicionar: telaAdicionar, conta: telaConta };
   $app.innerHTML = (telas[r.nome] || telaInicio)();
   document.querySelectorAll(".nav a").forEach((a) => { if (a.dataset.nav === r.nome) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
 }
@@ -357,7 +489,7 @@ let ultimaRota = "";
 window.addEventListener("hashchange", () => {
   fecharFolha();
   const r = rota();
-  if (r.nome !== ultimaRota) { sinopseAberta = false; window.scrollTo(0, 0); }
+  if (r.nome !== ultimaRota) { sinopseAberta = false; confirmandoApagar = false; window.scrollTo(0, 0); }
   ultimaRota = r.nome;
   desenhar();
   if (r.nome === "buscar" && busca.estado === "inicio") document.getElementById("q")?.focus();
@@ -370,6 +502,24 @@ document.addEventListener("click", (e) => {
   if (acao === "fechar-folha") { if (alvo.classList.contains("fundo") && e.target !== alvo) return; e.preventDefault(); fecharFolha(); return; }
   const l = alvo.dataset.id ? livro(alvo.dataset.id) : null;
   if (acao === "fechar-nota") { try { localStorage.setItem(CHAVE_NOTA, "1"); } catch {} desenhar(); }
+  else if (acao === "abrir-entrar") abrirEntrar();
+  else if (acao === "entrar-google") {
+    alvo.disabled = true; alvo.lastChild.textContent = "Abrindo o Google…";
+    try { sessionStorage.setItem("marcapagina.entrando", "1"); } catch {}
+    entrarComGoogle().catch(() => { alvo.disabled = false; alvo.lastChild.textContent = "Entrar com Google"; avisar("<span>Não deu para abrir o Google agora. Confira a internet e tente de novo.</span>"); });
+  }
+  else if (acao === "sair-conta") {
+    alvo.disabled = true;
+    sincronizar().then(() => sairDaConta()).then(() => { limparAparelho(); location.hash = "#/"; desenhar(); avisar("<span>Você saiu. Seus livros continuam na sua conta.</span>"); })
+      .catch(() => { alvo.disabled = false; avisar("<span>Sem internet agora, e alguns livros ainda não foram para a conta. Tente sair de novo com internet.</span>"); });
+  }
+  else if (acao === "pedir-apagar") { confirmandoApagar = true; desenhar(); }
+  else if (acao === "cancelar-apagar") { confirmandoApagar = false; desenhar(); }
+  else if (acao === "apagar-conta") {
+    alvo.disabled = true;
+    apagarConta().then(() => { confirmandoApagar = false; limparAparelho(); location.hash = "#/"; desenhar(); avisar("<span>Sua conta e seus livros foram apagados.</span>"); })
+      .catch(() => { alvo.disabled = false; avisar("<span>Não deu para apagar agora. Confira a internet e tente de novo.</span>"); });
+  }
   else if (acao === "aba") { abaInicio = alvo.dataset.aba; desenhar(); }
   else if (acao === "salvar") salvarDoGoogle(Number(alvo.dataset.i), alvo);
   else if (acao === "mais10" && l && l.paginas) {
@@ -450,12 +600,15 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $folha.i
 
 ultimaRota = rota().nome;
 desenhar();
+comecarConta();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && usuarioAtual()) sincronizar().catch(() => {}); });
+window.addEventListener("online", () => { if (usuarioAtual()) sincronizar().catch(() => {}); });
 // ---------- versão nova ----------
 // Lição do Pós-Crédito: aparelho preso em versão antiga. Quando a pessoa volta ao app,
 // ele procura versão nova; se ela já chegou, recarrega numa hora em que nada se perde.
 let versaoNova = false;
 function podeRecarregar() {
-  return !$folha.innerHTML && rota().nome !== "adicionar";
+  return !$folha.innerHTML && rota().nome !== "adicionar" && !sincronizando;
 }
 function recarregarSePuder() {
   if (versaoNova && podeRecarregar()) { versaoNova = false; location.reload(); }

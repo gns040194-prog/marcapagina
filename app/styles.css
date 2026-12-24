@@ -117,3 +117,17 @@ dt{color:var(--sub)}dd{margin:0;overflow-wrap:anywhere}
 .selo-teste{align-self:flex-start;margin:0;padding:4px 10px;border-radius:999px;background:rgba(139,92,246,.16);color:#c4b5fd;font-size:12px;font-weight:600}
 @media (prefers-reduced-motion:no-preference){.barra i{transition:width .3s}}
 .lendo .capa{width:64px;height:96px}
+
+/* Etapa 2: conta */
+.topo-acoes{display:flex;gap:8px}
+.avatar{width:44px;height:44px;border-radius:22px;background:var(--botao);color:#fff;display:flex;align-items:center;justify-content:center;font:700 17px Outfit,sans-serif;text-decoration:none;flex:none}
+.avatar.grande{width:52px;height:52px;border-radius:26px;font-size:22px}
+.nota-texto{flex:1;display:flex;flex-direction:column;gap:8px}
+.btn.google{background:#fff;color:#1f1f1f}
+.btn.google:disabled{opacity:.7}
+.linha-conta{flex-direction:row;align-items:center;gap:14px}
+.separador{height:1px;background:var(--linha);margin:6px 0}
+.btn.perigo-linha{background:transparent;border:1px solid #7a2f3a;color:#f4a3ad}
+.perigo{background:#2a1a1e;border:1px solid #7a2f3a;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.perigo p{margin:0;font-size:13.5px;line-height:1.5;color:#e2c2c7}
+.btn.vermelho{background:#c2414f;color:#fff}
