@@ -1,6 +1,6 @@
 // Marcapágina, Etapa 1: estante no aparelho, busca e marcação com página.
 // Sem conta e sem banco: a estante fica no localStorage deste navegador.
-import { GOOGLE_BOOKS_KEY } from "./config.js";
+import { GOOGLE_BOOKS_KEY, VERSAO } from "./config.js";
 
 const CHAVE_ESTANTE = "marcapagina.estante.v1";
 const CHAVE_NOTA = "marcapagina.nota-fechada";
@@ -61,18 +61,36 @@ function voltar(destino) {
   return `<a href="${destino}" class="icone voltar" aria-label="Voltar">${svgVoltar}</a>`;
 }
 
+// ---------- versão e aviso de teste ----------
+function versaoCurta() {
+  return VERSAO.startsWith("__") ? "local" : VERSAO.slice(0, 7);
+}
+// Mesma regra do Pós-Crédito: o selo de teste aparece só no navegador.
+// Some no app instalado (tela cheia ou Play) e no iPhone e iPad.
+function noIphoneOuIpad() {
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function appInstalado() {
+  return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) ||
+    navigator.standalone === true || document.referrer.startsWith("android-app://");
+}
+function seloTeste() {
+  return noIphoneOuIpad() || appInstalado() ? "" : `<p class="selo-teste">Grátis, em fase de testes</p>`;
+}
+
 // ---------- Início ----------
 let abaInicio = "quero";
 
 function telaInicio() {
   const lista = ler();
   const nota = notaFechada() ? "" : `<div class="nota"><span>Sua estante fica salva neste celular, sem conta. Mais para frente vai dar para levar para outro aparelho.</span><button data-acao="fechar-nota" aria-label="Fechar aviso">×</button></div>`;
-  const topo = `<header class="topo"><div class="marca"><img src="icons/icon.svg" alt=""><h1>Marcapágina</h1></div><a href="#/buscar" class="icone" aria-label="Buscar livro">${svgBusca}</a></header>`;
+  const topo = `<header class="topo"><div class="marca"><img src="icons/icon-v1.svg" alt=""><h1>Marcapágina</h1></div><a href="#/buscar" class="icone" aria-label="Buscar livro">${svgBusca}</a></header>`;
   const fab = `<a href="#/buscar" class="fab" aria-label="Adicionar livro">${svgMais}</a>`;
-  const sublu = `<p class="sublu">Marcapágina, por Sublu. Grátis, sem anúncios, e seus dados ficam com você.</p>`;
+  const sublu = `<p class="sublu">Marcapágina, por Sublu. Grátis, sem anúncios, e seus dados ficam com você.</p><p class="versao">versão ${esc(versaoCurta())}</p>`;
 
   if (!lista.length) {
-    return topo + nota + `
+    return topo + seloTeste() + nota + `
 <section class="vazio">
 <svg width="200" height="150" viewBox="0 0 200 150" role="img" aria-label="Estante vazia com uma fita marcadora">
 <rect x="10" y="118" width="180" height="10" rx="3" fill="#2c2e38"/><rect x="10" y="58" width="180" height="8" rx="3" fill="#2c2e38"/>
@@ -106,7 +124,7 @@ ${l.paginas ? `<button class="btn linha peq" style="align-self:flex-start;min-he
     ? `<div class="grade">${daAba.map((l) => `<a href="#/livro/${esc(l.id)}" aria-label="${esc(l.titulo)}">${capa(l)}<span>${esc(autores(l))}</span></a>`).join("")}</div>`
     : `<p class="prateleira-vazia">Nenhum livro aqui ainda.</p>`;
 
-  return topo + nota + blocoLendo + `<section class="secao">${abas}${grade}</section>` + sublu + fab;
+  return topo + seloTeste() + nota + blocoLendo + `<section class="secao">${abas}${grade}</section>` + sublu + fab;
 }
 
 // ---------- Buscar ----------
@@ -432,4 +450,28 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $folha.i
 
 ultimaRota = rota().nome;
 desenhar();
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+// ---------- versão nova ----------
+// Lição do Pós-Crédito: aparelho preso em versão antiga. Quando a pessoa volta ao app,
+// ele procura versão nova; se ela já chegou, recarrega numa hora em que nada se perde.
+let versaoNova = false;
+function podeRecarregar() {
+  return !$folha.innerHTML && rota().nome !== "adicionar";
+}
+function recarregarSePuder() {
+  if (versaoNova && podeRecarregar()) { versaoNova = false; location.reload(); }
+}
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  const jaTinhaVersao = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js").then((reg) => {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!jaTinhaVersao) return; // primeira visita: nada para trocar
+    versaoNova = true;
+    if (document.visibilityState === "hidden") recarregarSePuder();
+  });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") recarregarSePuder(); });
+  window.addEventListener("hashchange", recarregarSePuder);
+}
