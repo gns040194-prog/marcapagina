@@ -26,9 +26,15 @@ function gravar(lista) {
   if (usuarioAtual()) agendarSincronia();
 }
 function lerIds(chave) { try { return JSON.parse(localStorage.getItem(chave) || "[]"); } catch { return []; } }
-function gravarIds(chave, ids) { try { localStorage.setItem(chave, JSON.stringify([...new Set(ids)])); } catch {} }
+function gravarIds(chave, ids) {
+  try { localStorage.setItem(chave, JSON.stringify([...new Set(ids)])); return true; } catch { return false; }
+}
+// Remoções pendentes também ficam na memória, para não se perderem se o aparelho estiver sem espaço.
+const removidosNaMemoria = new Set();
+function pendentesDeRemocao() { return [...new Set([...lerIds(CHAVE_REMOVIDOS), ...removidosNaMemoria])]; }
 function livro(id) { return ler().find((l) => l.id === id); }
 function salvarLivro(l) {
+  removidosNaMemoria.delete(l.id);
   const pend = lerIds(CHAVE_REMOVIDOS);
   if (pend.includes(l.id)) gravarIds(CHAVE_REMOVIDOS, pend.filter((id) => id !== l.id));
   const lista = ler().filter((x) => x.id !== l.id);
@@ -37,7 +43,10 @@ function salvarLivro(l) {
   gravar(lista);
 }
 function tirarLivro(id) {
-  if (usuarioAtual()) gravarIds(CHAVE_REMOVIDOS, [...lerIds(CHAVE_REMOVIDOS), id]);
+  if (usuarioAtual()) {
+    removidosNaMemoria.add(id);
+    gravarIds(CHAVE_REMOVIDOS, [...lerIds(CHAVE_REMOVIDOS), id]);
+  }
   gravar(ler().filter((l) => l.id !== id));
 }
 function naEstante(isbn) { return isbn ? ler().find((l) => l.isbn === isbn) : null; }
@@ -412,12 +421,13 @@ function sincronizar() {
 async function sincronizarUmaVez() {
   if (!usuarioAtual()) return { novosDoAparelho: 0 };
   const base = ler();
-  const removidos = lerIds(CHAVE_REMOVIDOS);
+  const removidos = pendentesDeRemocao();
   const daConta = await livrosDaConta();
   const r = juntar(base, daConta, lerIds(CHAVE_SINC), removidos);
   await enviarLivros(r.enviar);
   await tirarDaConta(r.tirar);
   // Tira da lista de pendentes só o que foi tratado agora; o que foi tirado durante a sincronia fica para a próxima.
+  removidos.forEach((id) => removidosNaMemoria.delete(id));
   gravarIds(CHAVE_REMOVIDOS, lerIds(CHAVE_REMOVIDOS).filter((id) => !removidos.includes(id)));
   // Mudanças feitas durante a sincronia valem mais que o resultado dela.
   const agora = ler();
@@ -437,6 +447,7 @@ function limparAparelho() {
   gravarLocal([]);
   gravarIds(CHAVE_SINC, []);
   gravarIds(CHAVE_REMOVIDOS, []);
+  removidosNaMemoria.clear();
 }
 
 async function comecarConta() {

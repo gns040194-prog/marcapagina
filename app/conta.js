@@ -97,17 +97,19 @@ export async function livrosDaConta() {
 }
 
 export async function enviarLivros(lista) {
-  if (!lista.length || !usuario) return;
+  const userId = usuario?.id;
+  if (!lista.length || !userId) return;
   const c = await abrirCliente();
-  const linhas = lista.map((l) => ({ user_id: usuario.id, id: l.id, dados: l, atualizado: l.atualizado || new Date().toISOString() }));
+  const linhas = lista.map((l) => ({ user_id: userId, id: l.id, dados: l, atualizado: l.atualizado || new Date().toISOString() }));
   const { error } = await c.from("livros").upsert(linhas, { onConflict: "user_id,id" });
   if (error) throw error;
 }
 
 export async function tirarDaConta(ids) {
-  if (!ids.length || !usuario) return;
+  const userId = usuario?.id;
+  if (!ids.length || !userId) return;
   const c = await abrirCliente();
-  const { error } = await c.from("livros").delete().eq("user_id", usuario.id).in("id", ids);
+  const { error } = await c.from("livros").delete().eq("user_id", userId).in("id", ids);
   if (error) throw error;
 }
 
