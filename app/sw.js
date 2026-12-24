@@ -1,7 +1,7 @@
 // Guarda as telas do app para abrir sem internet. Busca e fichas de livros sempre vão pela rede.
 const CACHE = "marcapagina-__VERSAO__";
 const ARQUIVOS = [
-  "./", "./index.html", "./styles.css", "./app.js", "./config.js", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css", "./app.js", "./conta.js", "./config.js", "./vendor/supabase-2.121.0.js", "./manifest.webmanifest",
   "./icons/icon-v1.svg", "./icons/icon-192-v1.png", "./icons/favicon-32-v1.png", "./icons/apple-touch-icon-v1.png"
 ];
 
