@@ -18,12 +18,14 @@ jobs:
       - name: Montar o site
         env:
           GB_KEY: ${{ secrets.VITE_GOOGLE_BOOKS_KEY }}
+          VERSAO: ${{ github.sha }}
         run: |
           if [ -z "$GB_KEY" ]; then echo "Falta o segredo VITE_GOOGLE_BOOKS_KEY"; exit 1; fi
           mkdir -p _site
-          cp -r teste _site/teste
-          sed -i "s|__GOOGLE_BOOKS_KEY__|${GB_KEY}|" _site/teste/index.html
-          if grep -q "__GOOGLE_BOOKS_KEY__" _site/teste/index.html; then echo "Chave nao entrou"; exit 1; fi
+          cp -r app/. _site/
+          sed -i "s|__GOOGLE_BOOKS_KEY__|${GB_KEY}|" _site/config.js
+          sed -i "s|__VERSAO__|${VERSAO:0:12}|" _site/config.js _site/sw.js
+          if grep -q "__GOOGLE_BOOKS_KEY__\|__VERSAO__" _site/config.js _site/sw.js; then echo "Faltou preencher a chave ou a versao"; exit 1; fi
           echo "marcapagina.sublu.com.br" > _site/CNAME
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -1,0 +1,435 @@
+// Marcapágina, Etapa 1: estante no aparelho, busca e marcação com página.
+// Sem conta e sem banco: a estante fica no localStorage deste navegador.
+import { GOOGLE_BOOKS_KEY } from "./config.js";
+
+const CHAVE_ESTANTE = "marcapagina.estante.v1";
+const CHAVE_NOTA = "marcapagina.nota-fechada";
+const PRATELEIRAS = [["quero", "Quero ler"], ["lendo", "Lendo"], ["li", "Li"]];
+const $app = document.getElementById("app");
+const $folha = document.getElementById("folha");
+const $aviso = document.getElementById("aviso");
+
+// ---------- guardar ----------
+let memoria = [];
+function ler() {
+  try { const t = localStorage.getItem(CHAVE_ESTANTE); return t ? JSON.parse(t) : []; } catch { return memoria; }
+}
+function gravar(lista) {
+  memoria = lista;
+  try { localStorage.setItem(CHAVE_ESTANTE, JSON.stringify(lista)); } catch { /* sem espaço ou bloqueado: fica só na memória */ }
+}
+function livro(id) { return ler().find((l) => l.id === id); }
+function salvarLivro(l) {
+  const lista = ler().filter((x) => x.id !== l.id);
+  l.atualizado = new Date().toISOString();
+  lista.unshift(l);
+  gravar(lista);
+}
+function tirarLivro(id) { gravar(ler().filter((l) => l.id !== id)); }
+function naEstante(isbn) { return isbn ? ler().find((l) => l.isbn === isbn) : null; }
+function notaFechada() { try { return localStorage.getItem(CHAVE_NOTA) === "1"; } catch { return false; } }
+
+// ---------- ajuda ----------
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const https = (u) => (typeof u === "string" && u.startsWith("https://") ? u : "");
+const soDigitos = (v) => String(v ?? "").replace(/[^0-9Xx]/g, "").toUpperCase();
+const inteiro = (v) => { const n = parseInt(String(v ?? "").replace(/\D/g, ""), 10); return Number.isFinite(n) && n > 0 ? n : null; };
+const brasileiro = (isbn) => /^97(885|865)/.test(isbn || "");
+const pct = (l) => (l.paginas ? Math.min(100, Math.round(((l.pagina || 0) / l.paginas) * 100)) : 0);
+const autores = (l) => (l.autores || []).join(", ");
+function novoId() { return "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+const svgBusca = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+const svgVoltar = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+const svgMais = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+function capa(l, classe = "") {
+  const foto = https(l.capa);
+  if (foto) return `<div class="capa foto ${classe}"><img src="${esc(foto)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('foto');this.remove()"></div>`;
+  return `<div class="capa ${classe}" aria-hidden="true">${esc(l.titulo)}</div>`;
+}
+
+let timerAviso;
+function avisar(html) {
+  $aviso.innerHTML = html;
+  $aviso.classList.add("on");
+  clearTimeout(timerAviso);
+  timerAviso = setTimeout(() => $aviso.classList.remove("on"), 4500);
+}
+
+function voltar(destino) {
+  return `<a href="${destino}" class="icone voltar" aria-label="Voltar">${svgVoltar}</a>`;
+}
+
+// ---------- Início ----------
+let abaInicio = "quero";
+
+function telaInicio() {
+  const lista = ler();
+  const nota = notaFechada() ? "" : `<div class="nota"><span>Sua estante fica salva neste celular, sem conta. Mais para frente vai dar para levar para outro aparelho.</span><button data-acao="fechar-nota" aria-label="Fechar aviso">×</button></div>`;
+  const topo = `<header class="topo"><div class="marca"><img src="icons/icon.svg" alt=""><h1>Marcapágina</h1></div><a href="#/buscar" class="icone" aria-label="Buscar livro">${svgBusca}</a></header>`;
+  const fab = `<a href="#/buscar" class="fab" aria-label="Adicionar livro">${svgMais}</a>`;
+  const sublu = `<p class="sublu">Marcapágina, por Sublu. Grátis, sem anúncios, e seus dados ficam com você.</p>`;
+
+  if (!lista.length) {
+    return topo + nota + `
+<section class="vazio">
+<svg width="200" height="150" viewBox="0 0 200 150" role="img" aria-label="Estante vazia com uma fita marcadora">
+<rect x="10" y="118" width="180" height="10" rx="3" fill="#2c2e38"/><rect x="10" y="58" width="180" height="8" rx="3" fill="#2c2e38"/>
+<g fill="none" stroke="#3a3c48" stroke-width="2" stroke-dasharray="4 4"><rect x="28" y="20" width="22" height="38" rx="3"/><rect x="56" y="26" width="18" height="32" rx="3"/><rect x="80" y="76" width="24" height="42" rx="3"/><rect x="110" y="70" width="20" height="48" rx="3"/></g>
+<path d="M150 66h16v62l-8-8-8 8z" fill="#8b5cf6"/></svg>
+<h2>Sua estante começa aqui</h2>
+<p>Busque um livro pelo título ou autor e marque como Quero ler, Lendo ou Li.</p>
+<a href="#/buscar" class="btn">${svgBusca}Buscar meu primeiro livro</a>
+<a href="#/adicionar" class="link">Não achou? Adicione à mão</a>
+</section>
+<section class="prateleiras">
+<div><b>Quero ler</b><span>Os que você quer começar</span></div>
+<div><b>Lendo</b><span>Anote a página onde parou</span></div>
+<div><b>Li</b><span>Guarde quando terminou</span></div>
+</section>` + sublu + fab;
+  }
+
+  const lendo = lista.filter((l) => l.status === "lendo");
+  const blocoLendo = lendo.length ? `<section class="secao"><h2>Lendo agora</h2>${lendo.map((l) => `
+<div class="secao">
+<a href="#/livro/${esc(l.id)}" class="lendo">${capa(l, "")}
+<div class="info"><div class="t">${esc(l.titulo)}</div><div class="s">${esc(autores(l))}</div>
+${l.paginas ? `<div class="barra"><i style="width:${pct(l)}%"></i></div><div class="s">Página ${l.pagina || 0} de ${l.paginas} · ${pct(l)}%</div>` : `<div class="s">Toque para dizer quantas páginas o livro tem</div>`}
+</div></a>
+${l.paginas ? `<button class="btn linha peq" style="align-self:flex-start;min-height:44px" data-acao="mais10" data-id="${esc(l.id)}">+10 páginas</button>` : ""}
+</div>`).join("")}</section>` : "";
+
+  const daAba = lista.filter((l) => l.status === abaInicio);
+  const abas = `<div class="abas" role="tablist">${PRATELEIRAS.map(([k, nome]) => `<button role="tab" aria-selected="${abaInicio === k}" data-acao="aba" data-aba="${k}">${nome} · ${lista.filter((l) => l.status === k).length}</button>`).join("")}</div>`;
+  const grade = daAba.length
+    ? `<div class="grade">${daAba.map((l) => `<a href="#/livro/${esc(l.id)}" aria-label="${esc(l.titulo)}">${capa(l)}<span>${esc(autores(l))}</span></a>`).join("")}</div>`
+    : `<p class="prateleira-vazia">Nenhum livro aqui ainda.</p>`;
+
+  return topo + nota + blocoLendo + `<section class="secao">${abas}${grade}</section>` + sublu + fab;
+}
+
+// ---------- Buscar ----------
+let busca = { termo: "", itens: [], estado: "inicio", erro: "" };
+
+function telaBuscar() {
+  let corpo = "";
+  if (busca.estado === "carregando") corpo = `<p class="carregando">Buscando…</p>`;
+  else if (busca.estado === "erro") corpo = `<p class="carregando">${esc(busca.erro)}</p>`;
+  else if (busca.estado === "pronto") {
+    corpo = `<div class="meta"><span>${busca.itens.length} ${busca.itens.length === 1 ? "resultado" : "resultados"}</span><span style="font-weight:600">powered by Google</span></div>`;
+    corpo += busca.itens.length ? `<div class="secao">${busca.itens.map((r, i) => {
+      const ja = naEstante(r.isbn);
+      const thumb = https(r.thumb);
+      const c = thumb ? `<div class="capa foto"><img src="${esc(thumb)}" alt="" loading="lazy"></div>` : `<div class="capa" aria-hidden="true">${esc(r.titulo)}</div>`;
+      return `<div class="res">${c}<div class="info">
+<div class="t" style="font-size:14.5px">${esc(r.titulo)}</div>
+<div class="s" style="font-size:12.5px">${esc([r.autores.join(", "), [r.editora, r.ano].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</div>
+${r.br ? `<span class="selo">Edição brasileira</span>` : ""}
+<div class="acoes">${https(r.link) ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">Ver no Google Livros</a>` : "<span></span>"}
+${ja ? `<a class="btn cinza peq" href="#/livro/${esc(ja.id)}">Na estante</a>` : `<button class="btn peq" data-acao="salvar" data-i="${i}">Salvar</button>`}</div>
+</div></div>`;
+    }).join("")}</div>` : `<p class="carregando">Nada encontrado com esse termo. Tente só o título, ou o ISBN.</p>`;
+  }
+  return `<div class="titulo">${voltar("#/")}<h1>Buscar livro</h1></div>
+<form class="busca" data-form="busca" role="search">
+<label for="q" style="position:absolute;left:-9999px">Título, autor ou ISBN</label>
+<input id="q" name="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Título, autor ou ISBN" value="${esc(busca.termo)}">
+<button class="icone" style="background:var(--escuro);width:48px;height:48px" aria-label="Buscar">${svgBusca}</button>
+</form>
+${corpo}
+<div class="caixa"><b>Não achou o seu livro?</b><p>Edições antigas, independentes ou de autor nem sempre estão na base. Você cadastra em um minuto e ele fica só na sua estante.</p><a href="#/adicionar" class="link">Adicionar à mão</a></div>
+<p class="rodape">Ao salvar, o app busca a ficha da edição pelo ISBN em fontes abertas. A capa, a sinopse e as páginas que vêm do Google não são guardadas.</p>`;
+}
+
+async function buscar(termo) {
+  termo = termo.trim();
+  busca = { termo, itens: [], estado: termo ? "carregando" : "inicio", erro: "" };
+  desenhar();
+  if (!termo) return;
+  const digitos = soDigitos(termo);
+  const q = /^(\d{9}[\dX]|\d{13})$/.test(digitos) ? "isbn:" + digitos : termo;
+  const url = "https://www.googleapis.com/books/v1/volumes?" + new URLSearchParams({ q, langRestrict: "pt", printType: "books", maxResults: "20", key: GOOGLE_BOOKS_KEY });
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(String(r.status));
+    const d = await r.json();
+    const itens = (d.items || []).map((it) => {
+      const v = it.volumeInfo || {};
+      const ids = v.industryIdentifiers || [];
+      const i13 = (ids.find((x) => x.type === "ISBN_13") || {}).identifier || "";
+      const i10 = (ids.find((x) => x.type === "ISBN_10") || {}).identifier || "";
+      const isbn = soDigitos(i13 || i10);
+      return {
+        titulo: [v.title, v.subtitle].filter(Boolean).join(": ") || "Sem título",
+        autores: v.authors || [], editora: v.publisher || "", ano: (v.publishedDate || "").slice(0, 4),
+        isbn, br: brasileiro(isbn), link: (v.infoLink || "").replace(/^http:/, "https:"),
+        thumb: ((v.imageLinks || {}).thumbnail || "").replace(/^http:/, "https:"),
+      };
+    });
+    itens.sort((a, b) => Number(b.br) - Number(a.br));
+    if (busca.termo !== termo) return;
+    busca = { termo, itens, estado: "pronto", erro: "" };
+  } catch (e) {
+    if (busca.termo !== termo) return;
+    busca = { termo, itens: [], estado: "erro", erro: navigator.onLine ? "A busca não respondeu agora. Tente de novo em instantes." : "Sem internet agora. A estante funciona, mas a busca precisa de conexão." };
+  }
+  desenhar();
+}
+
+// Ficha aberta pelo ISBN (BrasilAPI). O que vem do Google não é guardado.
+async function fichaAberta(isbn) {
+  if (!isbn) return null;
+  try {
+    const r = await fetch(`https://brasilapi.com.br/api/isbn/v1/${encodeURIComponent(isbn)}?providers=cbl,mercado-editorial,open-library`);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return {
+      titulo: [d.title, d.subtitle].filter(Boolean).join(": "),
+      autores: Array.isArray(d.authors) ? d.authors : [],
+      editora: d.publisher || "", ano: d.year ? String(d.year) : "",
+      paginas: inteiro(d.page_count), sinopse: d.synopsis || "",
+    };
+  } catch { return null; }
+}
+
+function capaAberta(isbn) {
+  return new Promise((ok) => {
+    if (!isbn) return ok(null);
+    const url = `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`;
+    const img = new Image();
+    const t = setTimeout(() => ok(null), 6000);
+    img.onload = () => { clearTimeout(t); ok(img.naturalWidth > 1 ? url : null); };
+    img.onerror = () => { clearTimeout(t); ok(null); };
+    img.src = url;
+  });
+}
+
+async function salvarDoGoogle(i, botao) {
+  const r = busca.itens[i];
+  if (!r) return;
+  botao.disabled = true;
+  botao.textContent = "Salvando…";
+  const [ficha, foto] = await Promise.all([fichaAberta(r.isbn), capaAberta(r.isbn)]);
+  const base = {
+    id: r.isbn || novoId(), isbn: r.isbn, status: "quero", pagina: 0, capa: foto,
+    criado: new Date().toISOString(), fonte: ficha ? "aberta" : "voce",
+  };
+  if (ficha && ficha.titulo && ficha.paginas) {
+    salvarLivro({ ...base, ...ficha });
+    avisarSalvo(base.id);
+    desenhar();
+    return;
+  }
+  // Falta ficha ou falta número de páginas: a pessoa confere antes de salvar.
+  abrirConferir({ ...base, ...(ficha || {}), titulo: (ficha && ficha.titulo) || r.titulo, autores: (ficha && ficha.autores.length) ? ficha.autores : r.autores, editora: (ficha && ficha.editora) || "", sinopse: (ficha && ficha.sinopse) || "" }, !ficha);
+  botao.disabled = false;
+  botao.textContent = "Salvar";
+}
+
+function avisarSalvo(id) {
+  avisar(`<span>Salvo em Quero ler.</span><a href="#/livro/${esc(id)}">Abrir</a>`);
+}
+
+function abrirConferir(l, semFicha) {
+  pendente = l;
+  $folha.innerHTML = `<div class="fundo" data-acao="fechar-folha"><form class="folha" role="dialog" aria-modal="true" aria-label="Conferir livro" data-form="conferir">
+<div class="alca"></div>
+<h2>${semFicha ? "Confira os dados" : "Quantas páginas tem?"}</h2>
+<p class="s" style="margin:0">${semFicha ? "Não achamos a ficha desta edição nas fontes abertas. Confira e salve: os dados ficam só na sua estante." : "A ficha desta edição não diz o número de páginas. Com ele dá para ver o seu progresso."}</p>
+${semFicha ? `<label class="campo">Título<input name="titulo" required value="${esc(l.titulo)}"></label>
+<label class="campo">Autor<input name="autor" value="${esc(autores(l))}"></label>` : ""}
+<label class="campo">Total de páginas${semFicha ? "" : " (pode pular)"}<input name="paginas" inputmode="numeric" pattern="[0-9]*" placeholder="Ex.: 320" value="${l.paginas || ""}"></label>
+<div class="dois"><button type="button" class="btn linha" data-acao="fechar-folha">Cancelar</button><button class="btn">Salvar</button></div>
+</form></div>`;
+  $folha.querySelector("input")?.focus();
+}
+let pendente = null;
+
+// ---------- Livro ----------
+let sinopseAberta = false;
+
+function telaLivro(id) {
+  const l = livro(id);
+  if (!l) return `<div class="titulo">${voltar("#/")}<h1>Livro</h1></div><p class="carregando">Esse livro não está mais na sua estante.</p>`;
+  const p = pct(l);
+  const progresso = (l.status === "lendo" || l.status === "li") ? `<section class="caixa-cheia">
+<div class="linha-dupla"><h2>Seu progresso</h2>${l.paginas ? `<span class="s">${p}%</span>` : ""}</div>
+${l.paginas ? `<div class="barra" style="height:8px"><i style="width:${p}%"></i></div>
+<div class="s">Página ${l.pagina || 0} de ${l.paginas}${l.status === "li" && l.terminado ? ` · terminou em ${new Date(l.terminado).toLocaleDateString("pt-BR")}` : ""}</div>
+${l.status === "lendo" ? `<div class="dois"><button class="btn linha" data-acao="mais10" data-id="${esc(l.id)}">+10 páginas</button><button class="btn" data-acao="pagina" data-id="${esc(l.id)}">Atualizar página</button></div>` : ""}`
+    : `<p class="s" style="margin:0">Diga quantas páginas o livro tem para acompanhar o progresso.</p><button class="btn" data-acao="editar" data-id="${esc(l.id)}">Informar páginas</button>`}
+</section>` : "";
+  const sinopse = l.sinopse ? `<section class="caixa-cheia"><h2>Sinopse</h2><p class="sinopse ${sinopseAberta ? "" : "curta"}">${esc(l.sinopse)}</p><button class="link" style="min-height:36px" data-acao="sinopse">${sinopseAberta ? "ler menos" : "ler mais"}</button></section>` : "";
+  const ficha = [["Editora", [l.editora, l.ano].filter(Boolean).join(", ")], ["ISBN", l.isbn], ["Páginas", l.paginas]].filter((x) => x[1]);
+  return `<div class="topo">${voltar("#/")}<button class="link" data-acao="editar" data-id="${esc(l.id)}">Editar</button></div>
+<div class="livro-topo">${capa(l)}
+<div class="secao" style="gap:6px"><h1>${esc(l.titulo)}</h1><div class="s" style="font-size:14px">${esc([autores(l), l.paginas ? l.paginas + " páginas" : ""].filter(Boolean).join(" · "))}</div></div></div>
+<div class="abas status" role="group" aria-label="Status de leitura">${PRATELEIRAS.map(([k, nome]) => `<button aria-pressed="${l.status === k}" data-acao="status" data-status="${k}" data-id="${esc(l.id)}">${nome}</button>`).join("")}</div>
+${progresso}${sinopse}
+${ficha.length ? `<section class="caixa-cheia"><h2>Edição</h2><dl>${ficha.map((x) => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join("")}</dl><div class="miudo">${l.fonte === "aberta" ? "Ficha da edição vinda de fontes abertas pelo ISBN." : "Dados que você preencheu."}</div></section>` : ""}
+<button class="link" style="align-self:center;color:var(--sub)" data-acao="tirar" data-id="${esc(l.id)}">Tirar da estante</button>`;
+}
+
+function mudarStatus(l, status) {
+  if (status === l.status) return;
+  l.status = status;
+  if (status === "li") { if (l.paginas) l.pagina = l.paginas; l.terminado = new Date().toISOString(); }
+  else delete l.terminado;
+  if (status === "quero") l.pagina = 0;
+  salvarLivro(l);
+  if (status !== "quero" && !l.paginas) abrirEditar(l, true);
+}
+
+function abrirPagina(l) {
+  $folha.innerHTML = `<div class="fundo" data-acao="fechar-folha"><form class="folha" role="dialog" aria-modal="true" aria-label="Atualizar página" data-form="pagina">
+<div class="alca"></div><h2>Em que página você está?</h2>
+<div class="contador"><button type="button" data-acao="menos1" aria-label="Menos uma página">−</button>
+<label><input name="pagina" inputmode="numeric" pattern="[0-9]*" value="${l.pagina || 0}" aria-label="Página atual">de ${l.paginas}</label>
+<button type="button" data-acao="mais1" aria-label="Mais uma página">+</button></div>
+<div class="dois"><button type="button" class="btn linha" data-acao="terminei">Terminei</button><button class="btn" style="flex:2">Salvar</button></div>
+<button type="button" class="link" style="align-self:center;color:var(--sub)" data-acao="fechar-folha">Cancelar</button>
+</form></div>`;
+  pendente = l;
+}
+
+function abrirEditar(l, soPaginas) {
+  pendente = l;
+  $folha.innerHTML = `<div class="fundo" data-acao="fechar-folha"><form class="folha" role="dialog" aria-modal="true" aria-label="Editar livro" data-form="editar">
+<div class="alca"></div><h2>${soPaginas ? "Quantas páginas tem?" : "Editar livro"}</h2>
+${soPaginas ? `<p class="s" style="margin:0">Com o total de páginas dá para ver o seu progresso.</p>` : `<label class="campo">Título<input name="titulo" required value="${esc(l.titulo)}"></label>
+<label class="campo">Autor<input name="autor" value="${esc(autores(l))}"></label>`}
+<label class="campo">Total de páginas<input name="paginas" inputmode="numeric" pattern="[0-9]*" placeholder="Ex.: 320" value="${l.paginas || ""}"></label>
+<div class="dois"><button type="button" class="btn linha" data-acao="fechar-folha">${soPaginas ? "Depois" : "Cancelar"}</button><button class="btn">Salvar</button></div>
+</form></div>`;
+  $folha.querySelector("input")?.focus();
+}
+
+// ---------- Adicionar à mão ----------
+function telaAdicionar() {
+  return `<div class="titulo">${voltar("#/buscar")}<h1>Adicionar livro</h1></div>
+<form class="form" data-form="adicionar">
+<label class="campo">Título (obrigatório)<input name="titulo" required autocomplete="off"></label>
+<label class="campo">Autor (obrigatório)<input name="autor" required autocomplete="off"></label>
+<div class="grade2"><label class="campo">Páginas<input name="paginas" inputmode="numeric" pattern="[0-9]*"></label>
+<label class="campo">ISBN, se tiver<input name="isbn" inputmode="numeric"></label></div>
+<label class="campo">Editora<input name="editora" autocomplete="off"></label>
+<div class="caixa-cheia" style="font-size:12.5px;line-height:1.5;color:var(--sub)">Este livro fica só na sua estante. Ninguém mais vê, e ele ganha uma capa de texto na cor do app.</div>
+<button class="btn">Salvar na minha estante</button>
+</form>`;
+}
+
+// ---------- rotas e eventos ----------
+function rota() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [nome, ...resto] = h.split("/");
+  return { nome: nome || "inicio", id: decodeURIComponent(resto.join("/")) };
+}
+
+function desenhar() {
+  const r = rota();
+  const telas = { inicio: telaInicio, buscar: telaBuscar, livro: () => telaLivro(r.id), adicionar: telaAdicionar };
+  $app.innerHTML = (telas[r.nome] || telaInicio)();
+  document.querySelectorAll(".nav a").forEach((a) => { if (a.dataset.nav === r.nome) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+}
+
+function fecharFolha() { $folha.innerHTML = ""; pendente = null; }
+
+let ultimaRota = "";
+window.addEventListener("hashchange", () => {
+  fecharFolha();
+  const r = rota();
+  if (r.nome !== ultimaRota) { sinopseAberta = false; window.scrollTo(0, 0); }
+  ultimaRota = r.nome;
+  desenhar();
+  if (r.nome === "buscar" && busca.estado === "inicio") document.getElementById("q")?.focus();
+});
+
+document.addEventListener("click", (e) => {
+  const alvo = e.target.closest("[data-acao]");
+  if (!alvo) return;
+  const acao = alvo.dataset.acao;
+  if (acao === "fechar-folha") { if (alvo.classList.contains("fundo") && e.target !== alvo) return; e.preventDefault(); fecharFolha(); return; }
+  const l = alvo.dataset.id ? livro(alvo.dataset.id) : null;
+  if (acao === "fechar-nota") { try { localStorage.setItem(CHAVE_NOTA, "1"); } catch {} desenhar(); }
+  else if (acao === "aba") { abaInicio = alvo.dataset.aba; desenhar(); }
+  else if (acao === "salvar") salvarDoGoogle(Number(alvo.dataset.i), alvo);
+  else if (acao === "mais10" && l && l.paginas) {
+    l.pagina = Math.min(l.paginas, (l.pagina || 0) + 10);
+    if (l.pagina >= l.paginas) { mudarStatus(l, "li"); avisar("<span>Livro terminado! Foi para Li.</span>"); } else salvarLivro(l);
+    desenhar();
+  }
+  else if (acao === "status" && l) { mudarStatus(l, alvo.dataset.status); desenhar(); }
+  else if (acao === "pagina" && l) abrirPagina(l);
+  else if (acao === "editar" && l) abrirEditar(l, false);
+  else if (acao === "sinopse") { sinopseAberta = !sinopseAberta; desenhar(); }
+  else if (acao === "tirar" && l) {
+    if (alvo.dataset.confirmar) { tirarLivro(l.id); location.hash = "#/"; avisar(`<span>${esc(l.titulo)} saiu da estante.</span>`); }
+    else { alvo.dataset.confirmar = "1"; alvo.textContent = "Toque de novo para tirar"; alvo.style.color = "#fca5a5"; }
+  }
+  else if (acao === "menos1" || acao === "mais1") {
+    const inp = $folha.querySelector("input[name=pagina]");
+    const max = pendente?.paginas || 99999;
+    inp.value = Math.max(0, Math.min(max, (inteiro(inp.value) || 0) + (acao === "mais1" ? 1 : -1)));
+  }
+  else if (acao === "terminei" && pendente) { const x = pendente; fecharFolha(); mudarStatus(x, "li"); avisar("<span>Livro terminado! Foi para Li.</span>"); desenhar(); }
+});
+
+document.addEventListener("submit", (e) => {
+  const f = e.target.closest("form[data-form]");
+  if (!f) return;
+  e.preventDefault();
+  const dados = Object.fromEntries(new FormData(f));
+  const tipo = f.dataset.form;
+  if (tipo === "busca") { buscar(dados.q || ""); return; }
+  if (tipo === "adicionar") {
+    const titulo = (dados.titulo || "").trim();
+    if (!titulo) return;
+    const isbn = soDigitos(dados.isbn);
+    const ja = naEstante(isbn);
+    if (ja) { location.hash = "#/livro/" + encodeURIComponent(ja.id); return; }
+    const l = { id: novoId(), isbn, titulo, autores: (dados.autor || "").split(",").map((s) => s.trim()).filter(Boolean), editora: (dados.editora || "").trim(), paginas: inteiro(dados.paginas), pagina: 0, status: "quero", capa: null, criado: new Date().toISOString(), fonte: "voce" };
+    salvarLivro(l);
+    f.reset();
+    location.hash = "#/livro/" + encodeURIComponent(l.id);
+    avisar("<span>Salvo em Quero ler.</span>");
+    return;
+  }
+  if (!pendente) return;
+  const l = pendente;
+  if (tipo === "conferir") {
+    if (dados.titulo !== undefined) {
+      l.titulo = (dados.titulo || "").trim() || l.titulo;
+      l.autores = (dados.autor || "").split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    l.paginas = inteiro(dados.paginas);
+    salvarLivro(l);
+    fecharFolha();
+    avisarSalvo(l.id);
+    desenhar();
+  } else if (tipo === "editar") {
+    if (dados.titulo !== undefined) {
+      l.titulo = (dados.titulo || "").trim() || l.titulo;
+      l.autores = (dados.autor || "").split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    l.paginas = inteiro(dados.paginas);
+    if (l.paginas && (l.pagina || 0) > l.paginas) l.pagina = l.paginas;
+    if (l.status === "li" && l.paginas) l.pagina = l.paginas;
+    salvarLivro(l);
+    fecharFolha();
+    desenhar();
+  } else if (tipo === "pagina") {
+    const n = Math.max(0, Math.min(l.paginas || 99999, inteiro(dados.pagina) || 0));
+    l.pagina = n;
+    fecharFolha();
+    if (l.paginas && n >= l.paginas) { mudarStatus(l, "li"); avisar("<span>Livro terminado! Foi para Li.</span>"); }
+    else salvarLivro(l);
+    desenhar();
+  }
+});
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $folha.innerHTML) fecharFolha(); });
+
+ultimaRota = rota().nome;
+desenhar();
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
