@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Marcapágina · teste dos 20 livros</title>
+<style>
+  :root { --fundo:#15161c; --cartao:#1f2029; --texto:#ecebf3; --suave:#a3a1b5; --violeta:#8b5cf6; --ok:#34d399; --nao:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fundo); color:var(--texto); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p { color:var(--suave); margin:0 0 16px; }
+  button { background:var(--violeta); color:#fff; border:0; border-radius:12px; padding:12px 18px; font:600 15px system-ui,sans-serif; margin:0 8px 12px 0; }
+  button:disabled { opacity:.5; }
+  #resumo { background:var(--cartao); border-radius:14px; padding:14px 16px; margin:8px 0 16px; display:none; }
+  #resumo b { color:var(--violeta); }
+  .livro { background:var(--cartao); border-radius:14px; padding:12px 14px; margin:0 0 10px; }
+  .livro h2 { font-size:15px; margin:0 0 6px; }
+  .linha { color:var(--suave); font-size:13px; margin:2px 0; }
+  .s { color:var(--ok); } .n { color:var(--nao); }
+  .google { color:var(--suave); font-size:12px; margin-top:24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Marcapágina · teste dos 20 livros</h1>
+  <p>Etapa 0. A página busca 20 livros no Google Books, do jeito que o app vai buscar, e confere a ficha pelo ISBN na BrasilAPI e a capa na Open Library. Nada é salvo.</p>
+  <button id="rodar">Rodar teste</button>
+  <button id="copiar" disabled>Copiar resultado</button>
+  <div id="resumo"></div>
+  <div id="lista"></div>
+  <div class="google">Busca powered by Google. Página só de teste, fora da busca do Google.</div>
+</main>
+<script>
+const KEY = "__GOOGLE_BOOKS_KEY__";
+const LIVROS = [
+  ["Dom Casmurro", "Machado de Assis"],
+  ["Torto Arado", "Itamar Vieira Junior"],
+  ["O Alquimista", "Paulo Coelho"],
+  ["Capitães da Areia", "Jorge Amado"],
+  ["Vidas Secas", "Graciliano Ramos"],
+  ["A Hora da Estrela", "Clarice Lispector"],
+  ["Grande Sertão: Veredas", "Guimarães Rosa"],
+  ["Quarto de Despejo", "Carolina Maria de Jesus"],
+  ["O Avesso da Pele", "Jeferson Tenório"],
+  ["Tudo é Rio", "Carla Madeira"],
+  ["Harry Potter e a Pedra Filosofal", "Rowling"],
+  ["É Assim que Acaba", "Colleen Hoover"],
+  ["A Guerra dos Tronos", "George R. R. Martin"],
+  ["A Sociedade do Anel", "Tolkien"],
+  ["Duna", "Frank Herbert"],
+  ["Jogos Vorazes", "Suzanne Collins"],
+  ["Hábitos Atômicos", "James Clear"],
+  ["Pai Rico, Pai Pobre", "Kiyosaki"],
+  ["Bom Dia, Verônica", "Raphael Montes"],
+  ["O Pequeno Príncipe", "Saint-Exupéry"],
+];
+const $ = (id) => document.getElementById(id);
+const sn = (v) => v ? '<span class="s">sim</span>' : '<span class="n">não</span>';
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+let resultados = [];
+
+function isbn13(v) {
+  const ids = (v.volumeInfo && v.volumeInfo.industryIdentifiers) || [];
+  const i = ids.find((x) => x.type === "ISBN_13");
+  return i ? i.identifier : null;
+}
+
+function capaOpenLibrary(isbn) {
+  return new Promise((ok) => {
+    const img = new Image();
+    const t = setTimeout(() => ok(false), 10000);
+    img.onload = () => { clearTimeout(t); ok(img.naturalWidth > 1); };
+    img.onerror = () => { clearTimeout(t); ok(false); };
+    img.src = "https://covers.openlibrary.org/b/isbn/" + isbn + "-M.jpg?default=false";
+  });
+}
+
+async function testar([titulo, autor]) {
+  const r = { titulo, autor };
+  const q = 'intitle:"' + titulo + '" inauthor:"' + autor + '"';
+  const url = "https://www.googleapis.com/books/v1/volumes?" + new URLSearchParams({
+    q, langRestrict: "pt", maxResults: "10", printType: "books", key: KEY });
+  try {
+    const res = await fetch(url);
+    const d = await res.json();
+    r.googleStatus = res.status;
+    if (!res.ok) { r.googleErro = (d.error && d.error.message || "").slice(0, 160); return r; }
+    const itens = d.items || [];
+    r.googleQtd = itens.length;
+    const br = itens.find((v) => /^978(85|65)/.test(isbn13(v) || ""));
+    const v = br || itens[0];
+    r.primeiroBr = !!(br && br === itens[0]);
+    if (v) {
+      const vi = v.volumeInfo || {};
+      r.isbn = isbn13(v); r.isbnBr = !!br;
+      r.gEditora = vi.publisher || ""; r.gAno = (vi.publishedDate || "").slice(0, 4);
+      r.gCapa = !!vi.imageLinks; r.gSinopse = !!vi.description; r.gPaginas = vi.pageCount || 0;
+    }
+  } catch (e) { r.googleStatus = 0; r.googleErro = String(e).slice(0, 160); return r; }
+  if (r.isbn) {
+    try {
+      const res = await fetch("https://brasilapi.com.br/api/isbn/v1/" + r.isbn + "?providers=cbl,mercado-editorial,open-library");
+      r.bStatus = res.status;
+      if (res.ok) {
+        const b = await res.json();
+        r.bFonte = b.provider || ""; r.bSinopse = !!b.synopsis; r.bPaginas = b.page_count || 0; r.bEditora = b.publisher || "";
+      }
+    } catch (e) { r.bStatus = 0; }
+    r.olCapa = await capaOpenLibrary(r.isbn);
+  }
+  return r;
+}
+
+function cartao(r) {
+  const el = document.createElement("div");
+  el.className = "livro";
+  let h = "<h2>" + r.titulo + " · " + r.autor + "</h2>";
+  if (r.googleErro !== undefined) {
+    h += '<div class="linha n">Google respondeu ' + r.googleStatus + ": " + r.googleErro + "</div>";
+  } else {
+    h += '<div class="linha">Google: edição brasileira ' + sn(r.isbnBr) + (r.isbnBr ? (r.primeiroBr ? " (1º resultado)" : " (não é o 1º)") : "") +
+         " · capa " + sn(r.gCapa) + " · sinopse " + sn(r.gSinopse) + " · " + (r.gPaginas || "?") + " págs</div>";
+    h += '<div class="linha">ISBN ' + (r.isbn || "nenhum") + (r.gEditora ? " · " + r.gEditora : "") + (r.gAno ? " · " + r.gAno : "") + "</div>";
+    if (r.isbn) {
+      h += '<div class="linha">BrasilAPI: ' + (r.bFonte ? '<span class="s">achou</span> (' + r.bFonte + ") · sinopse " + sn(r.bSinopse) + " · " + (r.bPaginas || "?") + " págs"
+           : '<span class="n">não achou</span> (' + r.bStatus + ")") + " · capa Open Library " + sn(r.olCapa) + "</div>";
+    }
+  }
+  el.innerHTML = h;
+  return el;
+}
+
+function conta(f) { return resultados.filter(f).length; }
+
+function resumo() {
+  const n = resultados.length;
+  const linhas = [
+    "Google achou edição brasileira: " + conta((r) => r.isbnBr) + " de " + n + " (no 1º resultado: " + conta((r) => r.primeiroBr) + ")",
+    "Google com capa: " + conta((r) => r.gCapa) + " · com sinopse: " + conta((r) => r.gSinopse),
+    "BrasilAPI achou pelo ISBN: " + conta((r) => r.bFonte) + " · com sinopse: " + conta((r) => r.bSinopse) + " · com páginas: " + conta((r) => r.bPaginas),
+    "Capa na Open Library: " + conta((r) => r.olCapa),
+    "Erros do Google: " + conta((r) => r.googleErro !== undefined),
+  ];
+  $("resumo").style.display = "block";
+  $("resumo").innerHTML = "<b>Resumo</b><br>" + linhas.join("<br>");
+  return linhas;
+}
+
+$("rodar").onclick = async () => {
+  $("rodar").disabled = true; $("copiar").disabled = true;
+  resultados = []; $("lista").innerHTML = "";
+  for (const l of LIVROS) {
+    const r = await testar(l);
+    resultados.push(r);
+    $("lista").appendChild(cartao(r));
+    resumo();
+    await espera(400);
+  }
+  $("rodar").disabled = false; $("copiar").disabled = false;
+};
+
+$("copiar").onclick = async () => {
+  const txt = "Teste 20 livros " + new Date().toLocaleString("pt-BR") + "\n" + resumo().join("\n") + "\n\n" +
+    resultados.map((r) => [r.titulo, r.googleErro !== undefined ? "G" + r.googleStatus : (r.isbnBr ? "BR" : "semBR") + (r.primeiroBr ? "1" : "") +
+      " capa" + (r.gCapa ? 1 : 0) + " sin" + (r.gSinopse ? 1 : 0), r.isbn || "-", r.bFonte ? "B:" + r.bFonte + " sin" + (r.bSinopse ? 1 : 0) + " p" + r.bPaginas : "B" + (r.bStatus ?? "-"),
+      "OL" + (r.olCapa ? 1 : 0)].join(" | ")).join("\n");
+  try { await navigator.clipboard.writeText(txt); $("copiar").textContent = "Copiado"; }
+  catch (e) { prompt("Copie o resultado:", txt); }
+};
+</script>
+</body>
+</html>
