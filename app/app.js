@@ -29,6 +29,8 @@ function lerIds(chave) { try { return JSON.parse(localStorage.getItem(chave) || 
 function gravarIds(chave, ids) { try { localStorage.setItem(chave, JSON.stringify([...new Set(ids)])); } catch {} }
 function livro(id) { return ler().find((l) => l.id === id); }
 function salvarLivro(l) {
+  const pend = lerIds(CHAVE_REMOVIDOS);
+  if (pend.includes(l.id)) gravarIds(CHAVE_REMOVIDOS, pend.filter((id) => id !== l.id));
   const lista = ler().filter((x) => x.id !== l.id);
   l.atualizado = new Date().toISOString();
   lista.unshift(l);
@@ -392,28 +394,44 @@ ${apagar}`;
 }
 
 // ---------- sincronia com a conta ----------
+// Uma sincronia por vez, em fila. O que a pessoa muda enquanto ela roda é guardado e vai na próxima.
 let timerSinc = null;
-let sincronizando = null;
+let fila = Promise.resolve();
+let sincronizando = 0;
 function agendarSincronia() {
   clearTimeout(timerSinc);
   timerSinc = setTimeout(() => sincronizar().catch(() => {}), 800);
 }
-async function sincronizar() {
+function sincronizar() {
+  if (!usuarioAtual()) return Promise.resolve({ novosDoAparelho: 0 });
+  sincronizando++;
+  const vez = fila.catch(() => {}).then(sincronizarUmaVez);
+  fila = vez;
+  return vez.finally(() => { sincronizando--; });
+}
+async function sincronizarUmaVez() {
   if (!usuarioAtual()) return { novosDoAparelho: 0 };
-  if (sincronizando) await sincronizando.catch(() => {});
-  sincronizando = (async () => {
-    const daConta = await livrosDaConta();
-    const r = juntar(ler(), daConta, lerIds(CHAVE_SINC), lerIds(CHAVE_REMOVIDOS));
-    await enviarLivros(r.enviar);
-    await tirarDaConta(r.tirar);
-    gravarIds(CHAVE_REMOVIDOS, []);
-    gravarIds(CHAVE_SINC, r.lista.map((l) => l.id));
-    const antes = JSON.stringify(ler());
-    gravarLocal(r.lista);
-    if (JSON.stringify(r.lista) !== antes && !$folha.innerHTML) desenhar();
-    return r;
-  })();
-  try { return await sincronizando; } finally { sincronizando = null; }
+  const base = ler();
+  const removidos = lerIds(CHAVE_REMOVIDOS);
+  const daConta = await livrosDaConta();
+  const r = juntar(base, daConta, lerIds(CHAVE_SINC), removidos);
+  await enviarLivros(r.enviar);
+  await tirarDaConta(r.tirar);
+  // Tira da lista de pendentes só o que foi tratado agora; o que foi tirado durante a sincronia fica para a próxima.
+  gravarIds(CHAVE_REMOVIDOS, lerIds(CHAVE_REMOVIDOS).filter((id) => !removidos.includes(id)));
+  // Mudanças feitas durante a sincronia valem mais que o resultado dela.
+  const agora = ler();
+  const antes = new Map(base.map((l) => [l.id, JSON.stringify(l)]));
+  const mudouAqui = agora.filter((l) => antes.get(l.id) !== JSON.stringify(l));
+  const tiradoAqui = new Set(base.filter((l) => !agora.some((x) => x.id === l.id)).map((l) => l.id));
+  const final = new Map(r.lista.filter((l) => !tiradoAqui.has(l.id)).map((l) => [l.id, l]));
+  for (const l of mudouAqui) final.set(l.id, l);
+  const lista = [...final.values()].sort((a, b) => (b.atualizado || "").localeCompare(a.atualizado || ""));
+  gravarIds(CHAVE_SINC, r.lista.map((l) => l.id).filter((id) => !tiradoAqui.has(id)));
+  gravarLocal(lista);
+  if (mudouAqui.length || tiradoAqui.size) agendarSincronia();
+  if (JSON.stringify(lista) !== JSON.stringify(agora) && !$folha.innerHTML) desenhar();
+  return r;
 }
 function limparAparelho() {
   gravarLocal([]);

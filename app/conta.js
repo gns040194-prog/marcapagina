@@ -7,6 +7,7 @@ const REF = new URL(SUPABASE_URL).hostname.split(".")[0];
 const CHAVE_SESSAO = `sb-${REF}-auth-token`;
 
 let cliente = null;
+let abrindo = null;
 let usuario = null;
 
 function sessaoGuardada() {
@@ -25,14 +26,18 @@ function carregarScript(src) {
   });
 }
 
-async function abrirCliente() {
-  if (cliente) return cliente;
-  await carregarScript(BIBLIOTECA);
-  cliente = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE, {
-    auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-  });
-  cliente.auth.onAuthStateChange((_evento, sessao) => { usuario = sessao?.user || null; });
-  return cliente;
+function abrirCliente() {
+  if (cliente) return Promise.resolve(cliente);
+  if (!abrindo) {
+    abrindo = carregarScript(BIBLIOTECA).then(() => {
+      cliente = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE, {
+        auth: { flowType: "pkce", persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      });
+      cliente.auth.onAuthStateChange((_evento, sessao) => { usuario = sessao?.user || null; });
+      return cliente;
+    }).catch((e) => { abrindo = null; throw e; });
+  }
+  return abrindo;
 }
 
 function limparEndereco() {
@@ -100,9 +105,9 @@ export async function enviarLivros(lista) {
 }
 
 export async function tirarDaConta(ids) {
-  if (!ids.length) return;
+  if (!ids.length || !usuario) return;
   const c = await abrirCliente();
-  const { error } = await c.from("livros").delete().in("id", ids);
+  const { error } = await c.from("livros").delete().eq("user_id", usuario.id).in("id", ids);
   if (error) throw error;
 }
 
@@ -110,7 +115,9 @@ export async function tirarDaConta(ids) {
 // sincronizados: ids que já estiveram na conta; se sumiram de lá, foram tirados em outro aparelho.
 // removidos: ids tirados neste aparelho e que ainda precisam sair da conta.
 export function juntar(locais, daConta, sincronizados, removidos) {
-  const sinc = new Set(sincronizados), rem = new Set(removidos);
+  // Um livro que está no aparelho não está mais pendente de remoção (foi adicionado de novo).
+  const noAparelho = new Set(locais.map((l) => l.id));
+  const sinc = new Set(sincronizados), rem = new Set(removidos.filter((id) => !noAparelho.has(id)));
   const conta = new Map(daConta.map((l) => [l.id, l]));
   const final = new Map();
   const enviar = [];
