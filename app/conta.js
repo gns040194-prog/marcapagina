@@ -98,7 +98,8 @@ export async function livrosDaConta() {
 
 export async function enviarLivros(lista) {
   const userId = usuario?.id;
-  if (!lista.length || !userId) return;
+  if (!lista.length) return;
+  if (!userId) throw new Error("sem-conta"); // saiu durante a sincronia: nada é marcado como sincronizado
   const c = await abrirCliente();
   const linhas = lista.map((l) => ({ user_id: userId, id: l.id, dados: l, atualizado: l.atualizado || new Date().toISOString() }));
   const { error } = await c.from("livros").upsert(linhas, { onConflict: "user_id,id" });
@@ -107,7 +108,8 @@ export async function enviarLivros(lista) {
 
 export async function tirarDaConta(ids) {
   const userId = usuario?.id;
-  if (!ids.length || !userId) return;
+  if (!ids.length) return;
+  if (!userId) throw new Error("sem-conta"); // saiu durante a sincronia: a remoção continua pendente
   const c = await abrirCliente();
   const { error } = await c.from("livros").delete().eq("user_id", userId).in("id", ids);
   if (error) throw error;

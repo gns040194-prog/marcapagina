@@ -34,3 +34,10 @@ test("livro tirado e adicionado de novo fica na conta", () => {
   assert.deepEqual(r.tirar, []);
   assert.deepEqual(r.enviar.map((x) => x.id), ["b"]);
 });
+
+test("sem conta, enviar ou tirar falha em vez de fingir que deu certo", async () => {
+  const { enviarLivros, tirarDaConta } = await import("../app/conta.js");
+  await assert.rejects(enviarLivros([L("a", "1")]), /sem-conta/);
+  await assert.rejects(tirarDaConta(["a"]), /sem-conta/);
+  await enviarLivros([]); // nada a fazer não é erro
+});
