@@ -20,6 +20,11 @@ test("cobre o que o app guarda, para quê, e como apagar", () => {
   ]) assert.ok(texto.includes(trecho), `falta: ${trecho}`);
 });
 
+test("não promete que nenhum serviço recebe dados, já que o Supabase guarda as contas", () => {
+  assert.doesNotMatch(texto, /não passamos para ninguém|compartilhamos seus dados com ninguém|Esses serviços não recebem a sua estante/);
+  assert.ok(texto.includes("O Google, a BrasilAPI e a Open Library recebem só isso, nunca a sua estante."));
+});
+
 test("tem o contato certo", () => {
   assert.match(html, /mailto:marcapagina@sublu\.com\.br/);
 });
