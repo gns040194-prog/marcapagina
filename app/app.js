@@ -1,6 +1,8 @@
 // Marcapágina, Etapa 1: estante no aparelho, busca e marcação com página.
+// Etapa 3: adicionar pelo ISBN, digitado ou lido do código de barras.
 // Sem conta e sem banco: a estante fica no localStorage deste navegador.
 import { GOOGLE_BOOKS_KEY, VERSAO } from "./config.js";
+import { isbn13 } from "./isbn.js";
 
 const CHAVE_ESTANTE = "marcapagina.estante.v1";
 const CHAVE_NOTA = "marcapagina.nota-fechada";
@@ -42,6 +44,7 @@ function novoId() { return "m" + Date.now().toString(36) + Math.random().toStrin
 const svgBusca = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
 const svgVoltar = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 const svgMais = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const svgCodigo = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 8v8M10.5 8v8M14 8v8M17 8v8"/></svg>';
 
 function capa(l, classe = "") {
   const foto = https(l.capa);
@@ -156,6 +159,7 @@ ${ja ? `<a class="btn cinza peq" href="#/livro/${esc(ja.id)}">Na estante</a>` : 
 <button class="icone" style="background:var(--escuro);width:48px;height:48px" aria-label="Buscar">${svgBusca}</button>
 </form>
 ${corpo}
+<div class="caixa"><b>Tem o livro na mão?</b><p>Aponte a câmera para o código de barras ou digite o ISBN da contracapa, que a gente acha a edição certa.</p><a href="#/isbn" class="link">Adicionar pelo ISBN</a></div>
 <div class="caixa"><b>Não achou o seu livro?</b><p>Edições antigas, independentes ou de autor nem sempre estão na base. Você cadastra em um minuto e ele fica só na sua estante.</p><a href="#/adicionar" class="link">Adicionar à mão</a></div>
 <p class="rodape">Ao salvar, o app busca a ficha da edição pelo ISBN em fontes abertas. A capa, a sinopse e as páginas que vêm do Google não são guardadas.</p>`;
 }
@@ -264,6 +268,140 @@ ${semFicha ? `<label class="campo">Título<input name="titulo" required value="$
 }
 let pendente = null;
 
+// ---------- Adicionar pelo ISBN (Etapa 3) ----------
+let isbnTela = { valor: "", estado: "inicio", erro: "", livro: null, camera: false, cameraErro: "" };
+let cameraStream = null;
+let cameraTimer = null;
+
+function cameraDisponivel() {
+  return "BarcodeDetector" in window && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+function telaIsbn() {
+  const l = isbnTela.livro;
+  const ja = l ? naEstante(l.isbn) : null;
+  let corpo = "";
+  if (isbnTela.estado === "carregando") corpo = `<p class="carregando">Buscando a edição…</p>`;
+  else if (isbnTela.estado === "erro") corpo = `<p class="carregando">${esc(isbnTela.erro)}</p>`;
+  else if (isbnTela.estado === "pronto" && l) {
+    const foto = https(l.thumb) || https(l.capa);
+    const c = foto ? `<div class="capa foto"><img src="${esc(foto)}" alt="" loading="lazy"></div>` : `<div class="capa" aria-hidden="true">${esc(l.titulo)}</div>`;
+    corpo = `<div class="res">${c}<div class="info">
+<div class="t" style="font-size:14.5px">${esc(l.titulo)}</div>
+<div class="s" style="font-size:12.5px">${esc([autores(l), [l.editora, l.ano].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</div>
+${brasileiro(l.isbn) ? `<span class="selo">Edição brasileira</span>` : ""}
+<div class="acoes"><span class="s" style="font-size:12.5px">ISBN ${esc(l.isbn)}</span>
+${ja ? `<a class="btn cinza peq" href="#/livro/${esc(ja.id)}">Na estante</a>` : `<button class="btn peq" data-acao="salvar-isbn">Salvar</button>`}</div>
+</div></div>`;
+  }
+  const camera = isbnTela.camera
+    ? `<div class="camera"><video id="camera-video" playsinline muted aria-label="Câmera lendo o código de barras"></video><p>Aponte para o código de barras da contracapa.</p><button type="button" class="btn linha" data-acao="parar-camera">Cancelar câmera</button></div>`
+    : cameraDisponivel()
+      ? `<button type="button" class="btn linha" data-acao="ligar-camera">${svgCodigo}Ler código de barras</button>`
+      : `<p class="rodape">Este navegador não lê código de barras pela câmera. Digite o ISBN aqui embaixo, que funciona do mesmo jeito.</p>`;
+  return `<div class="titulo">${voltar("#/buscar")}<h1>Adicionar pelo ISBN</h1></div>
+<p class="s" style="margin:0">O ISBN fica na contracapa, junto do código de barras. Com ele a gente acha a sua edição, não outra parecida.</p>
+${camera}
+${isbnTela.cameraErro ? `<p class="carregando" style="padding:8px 0">${esc(isbnTela.cameraErro)}</p>` : ""}
+<form class="busca" data-form="isbn" role="search">
+<label for="isbn" style="position:absolute;left:-9999px">ISBN do livro</label>
+<input id="isbn" name="isbn" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Ex.: 978-85-359-0277-8" value="${esc(isbnTela.valor)}">
+<button class="btn" style="min-height:48px">Buscar</button>
+</form>
+${corpo}
+<div class="caixa"><b>Não achou a edição?</b><p>Edições antigas ou independentes nem sempre estão nas fontes abertas. Você cadastra à mão e ele fica só na sua estante.</p><a href="#/adicionar" class="link">Adicionar à mão</a></div>
+<p class="rodape">Ao salvar, o app busca a ficha da edição pelo ISBN em fontes abertas. A capa, a sinopse e as páginas que vêm do Google não são guardadas.</p>`;
+}
+
+async function buscarIsbn(valor) {
+  const isbn = isbn13(valor);
+  isbnTela = { ...isbnTela, valor: String(valor ?? "").trim(), livro: null, cameraErro: "" };
+  if (!isbn) {
+    isbnTela = { ...isbnTela, estado: "erro", erro: "Esse ISBN não confere. Confira os números na contracapa e tente de novo." };
+    desenhar();
+    return;
+  }
+  isbnTela = { ...isbnTela, estado: "carregando", erro: "" };
+  desenhar();
+  const [ficha, foto] = await Promise.all([fichaAberta(isbn), capaAberta(isbn)]);
+  if (isbnTela.valor !== String(valor ?? "").trim()) return;
+  if (ficha && ficha.titulo) {
+    isbnTela = { ...isbnTela, estado: "pronto", livro: { isbn, ...ficha, capa: foto, thumb: foto, fonte: "aberta" } };
+    desenhar();
+    return;
+  }
+  // Sem ficha aberta, o Google só mostra o que é; nada dele é guardado (mesma regra da busca).
+  try {
+    const url = "https://www.googleapis.com/books/v1/volumes?" + new URLSearchParams({ q: "isbn:" + isbn, langRestrict: "pt", printType: "books", maxResults: "1", key: GOOGLE_BOOKS_KEY });
+    const r = await fetch(url);
+    const d = r.ok ? await r.json() : null;
+    const v = d && d.items && d.items[0] && d.items[0].volumeInfo;
+    if (v && v.title) {
+      isbnTela = { ...isbnTela, estado: "pronto", livro: {
+        isbn, titulo: [v.title, v.subtitle].filter(Boolean).join(": "), autores: v.authors || [],
+        editora: "", ano: "", paginas: null, sinopse: "", capa: foto,
+        thumb: ((v.imageLinks || {}).thumbnail || "").replace(/^http:/, "https:"), fonte: "google",
+      } };
+      desenhar();
+      return;
+    }
+  } catch { /* cai no erro abaixo */ }
+  isbnTela = { ...isbnTela, estado: "erro", erro: navigator.onLine ? "Não achamos essa edição nas fontes abertas. Confira o ISBN ou adicione à mão." : "Sem internet agora. A estante funciona, mas buscar a edição precisa de conexão." };
+  desenhar();
+}
+
+function salvarIsbn(botao) {
+  const l = isbnTela.livro;
+  if (!l) return;
+  const base = {
+    id: l.isbn, isbn: l.isbn, status: "quero", pagina: 0, capa: l.capa || null,
+    criado: new Date().toISOString(), fonte: l.fonte === "aberta" ? "aberta" : "voce",
+  };
+  if (l.fonte === "aberta" && l.paginas) {
+    salvarLivro({ ...base, titulo: l.titulo, autores: l.autores, editora: l.editora, ano: l.ano, paginas: l.paginas, sinopse: l.sinopse || "" });
+    avisarSalvo(base.id);
+    desenhar();
+    return;
+  }
+  botao.disabled = true;
+  abrirConferir({ ...base, titulo: l.titulo, autores: l.autores, editora: l.editora || "", ano: l.ano || "", paginas: l.paginas || null, sinopse: l.sinopse || "" }, l.fonte !== "aberta");
+  botao.disabled = false;
+}
+
+function pararCamera() {
+  clearInterval(cameraTimer);
+  cameraTimer = null;
+  if (cameraStream) cameraStream.getTracks().forEach((t) => t.stop());
+  cameraStream = null;
+  isbnTela = { ...isbnTela, camera: false };
+}
+
+async function ligarCamera() {
+  isbnTela = { ...isbnTela, camera: true, cameraErro: "" };
+  desenhar();
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    const video = document.getElementById("camera-video");
+    if (!video) { pararCamera(); return; }
+    video.srcObject = cameraStream;
+    await video.play();
+    const detector = new BarcodeDetector({ formats: ["ean_13"] });
+    cameraTimer = setInterval(async () => {
+      try {
+        const codigos = await detector.detect(video);
+        for (const codigo of codigos) {
+          const isbn = isbn13(codigo.rawValue);
+          if (isbn) { pararCamera(); buscarIsbn(isbn); return; }
+        }
+      } catch { /* quadro sem código: tenta o próximo */ }
+    }, 350);
+  } catch (e) {
+    pararCamera();
+    isbnTela = { ...isbnTela, cameraErro: e && e.name === "NotAllowedError" ? "A câmera não foi liberada. Sem problema: digite o ISBN aqui embaixo." : "Não deu para abrir a câmera agora. Digite o ISBN aqui embaixo." };
+    desenhar();
+  }
+}
+
 // ---------- Livro ----------
 let sinopseAberta = false;
 
@@ -346,7 +484,7 @@ function rota() {
 
 function desenhar() {
   const r = rota();
-  const telas = { inicio: telaInicio, buscar: telaBuscar, livro: () => telaLivro(r.id), adicionar: telaAdicionar };
+  const telas = { inicio: telaInicio, buscar: telaBuscar, isbn: telaIsbn, livro: () => telaLivro(r.id), adicionar: telaAdicionar };
   $app.innerHTML = (telas[r.nome] || telaInicio)();
   document.querySelectorAll(".nav a").forEach((a) => { if (a.dataset.nav === r.nome) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
 }
@@ -355,6 +493,7 @@ function fecharFolha() { $folha.innerHTML = ""; pendente = null; }
 
 let ultimaRota = "";
 window.addEventListener("hashchange", () => {
+  pararCamera();
   fecharFolha();
   const r = rota();
   if (r.nome !== ultimaRota) { sinopseAberta = false; window.scrollTo(0, 0); }
@@ -372,6 +511,9 @@ document.addEventListener("click", (e) => {
   if (acao === "fechar-nota") { try { localStorage.setItem(CHAVE_NOTA, "1"); } catch {} desenhar(); }
   else if (acao === "aba") { abaInicio = alvo.dataset.aba; desenhar(); }
   else if (acao === "salvar") salvarDoGoogle(Number(alvo.dataset.i), alvo);
+  else if (acao === "salvar-isbn") salvarIsbn(alvo);
+  else if (acao === "ligar-camera") ligarCamera();
+  else if (acao === "parar-camera") { pararCamera(); desenhar(); }
   else if (acao === "mais10" && l && l.paginas) {
     l.pagina = Math.min(l.paginas, (l.pagina || 0) + 10);
     if (l.pagina >= l.paginas) { mudarStatus(l, "li"); avisar("<span>Livro terminado! Foi para Li.</span>"); } else salvarLivro(l);
@@ -400,6 +542,7 @@ document.addEventListener("submit", (e) => {
   const dados = Object.fromEntries(new FormData(f));
   const tipo = f.dataset.form;
   if (tipo === "busca") { buscar(dados.q || ""); return; }
+  if (tipo === "isbn") { pararCamera(); buscarIsbn(dados.isbn || ""); return; }
   if (tipo === "adicionar") {
     const titulo = (dados.titulo || "").trim();
     if (!titulo) return;
@@ -455,7 +598,7 @@ desenhar();
 // ele procura versão nova; se ela já chegou, recarrega numa hora em que nada se perde.
 let versaoNova = false;
 function podeRecarregar() {
-  return !$folha.innerHTML && rota().nome !== "adicionar";
+  return !$folha.innerHTML && rota().nome !== "adicionar" && !cameraStream;
 }
 function recarregarSePuder() {
   if (versaoNova && podeRecarregar()) { versaoNova = false; location.reload(); }
