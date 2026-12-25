@@ -79,6 +79,9 @@ h1,h2,.ou{font-family:Outfit,Inter,system-ui,sans-serif}
 .caixa b{font-size:14px}
 .caixa p{margin:0;font-size:13px;line-height:1.45;color:var(--sub)}
 .rodape{margin:0;font-size:11.5px;line-height:1.45;color:var(--fraco)}
+.camera{display:flex;flex-direction:column;gap:10px}
+.camera video{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;background:#000;border:1px solid var(--borda)}
+.camera p{margin:0;text-align:center;font-size:13px;color:var(--sub)}
 
 .livro-topo{display:flex;gap:16px;align-items:flex-end}
 .livro-topo .capa{width:120px;height:180px;font-size:15px;padding:12px;border-radius:8px}
